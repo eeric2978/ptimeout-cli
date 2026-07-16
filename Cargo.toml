@@ -1,0 +1,17 @@
+[package]
+name = "ptimeout-cli"
+version = "0.1.0"
+edition = "2021"
+authors = ["Marine Laurent"]
+license = "MIT"
+description = "Run a command under a hard wall-clock timeout and report its exit status"
+
+[dependencies]
+
+[lib]
+name = "ptimeout"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ptimeout"
+path = "src/main.rs"
