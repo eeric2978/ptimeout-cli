@@ -1,10 +1,13 @@
 //! Wall-clock timeout helpers for the ptimeout CLI.
 //!
-//! Everything here is std-only so the crate builds without a network
-//! round trip and without extra dependencies.
+//! The runner spawns a child, polls `try_wait` at a fixed interval and
+//! kills the process once the budget is spent. Everything here is
+//! std-only so the crate builds without extra dependencies.
 
-use std::process::ExitStatus;
-use std::time::Duration;
+use std::io;
+use std::process::{Child, Command, ExitStatus};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// Exit code reported when the child had to be killed.
 pub const TIMEOUT_EXIT: i32 = 124;
@@ -63,4 +66,43 @@ pub fn parse_duration(raw: &str) -> Result<Duration, String> {
         return Err("timeout must be greater than zero".to_string());
     }
     Ok(Duration::from_secs_f64(seconds))
+}
+
+/// Spawn `command` and wait at most `timeout` for it to finish.
+///
+/// `poll` controls how often the child status is checked; a zero value
+/// is replaced by a 10ms interval so the loop cannot spin hot.
+pub fn run_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+    poll: Duration,
+) -> io::Result<Outcome> {
+    let started = Instant::now();
+    let interval = if poll.is_zero() {
+        Duration::from_millis(10)
+    } else {
+        poll
+    };
+    let mut child = command.spawn()?;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Outcome::Exited(status));
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= timeout {
+            terminate(&mut child)?;
+            return Ok(Outcome::TimedOut);
+        }
+        thread::sleep(interval.min(timeout - elapsed));
+    }
+}
+
+fn terminate(child: &mut Child) -> io::Result<()> {
+    match child.kill() {
+        Ok(()) => {}
+        Err(err) if err.kind() == io::ErrorKind::InvalidInput => {}
+        Err(err) => return Err(err),
+    }
+    let _ = child.wait();
+    Ok(())
 }
